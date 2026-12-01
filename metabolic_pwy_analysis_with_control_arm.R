@@ -139,9 +139,64 @@ print(univariate_results, row.names = FALSE)
 # PWY-7374      0.093167051   0.18633410       37512         34843.5      Reduced in Stunted Cohort
 # PWY0-1533     0.046581406   0.15527135       38332         34843.5      Reduced in Stunted Cohort
 
+######################################################################################################################
+## Compute Z-Score Standardized Odds Ratios (Per 1-SD Increase) using multivariate logistic binomial regression model
+#####################################################################################################################
+
+# Prepare clean binary stunting status (Non-Stunted as reference baseline)
+z_base_df <- data.frame(
+  StuntingStatus = factor(ifelse(metadata$LAZ < -2, "Stunted", "Non-Stunted"),
+                          levels = c("Non-Stunted", "Stunted"))
+)
+
+# Initialize list to store standardized results
+z_or_list <- list()
+
+# Loop through all 10 LASSO-selected pathways
+for (pwy_col in colnames(X_test_selected)) {
+  
+  temp_df <- z_base_df
+  
+  # Standardize the pathway abundance (Z-score: mean = 0, SD = 1)
+  temp_df$Z_Pathway <- as.numeric(scale(X_test_selected[, pwy_col]))
+  
+  # Fit logistic regression on the standardized predictor
+  fit_z <- glm(StuntingStatus ~ Z_Pathway, data = temp_df, family = binomial)
+  
+  # Extract coefficient summary
+  coef_table <- as.data.frame(summary(fit_z)$coefficients)
+  pwy_row <- coef_table["Z_Pathway", ]
+  
+  est <- pwy_row[, "Estimate"]
+  se  <- pwy_row[, "Std. Error"]
+  
+  # Compute Odds Ratios and 95% CIs per 1-SD increase
+  res_df <- data.frame(
+    Pathway = gsub("\\.", "-", pwy_col),
+    LogOdds_Per_SD = est,
+    OR_Per_SD = exp(est),
+    Lower_95_CI = exp(est - 1.96 * se),
+    Upper_95_CI = exp(est + 1.96 * se),
+    P_Value = pwy_row[, "Pr(>|z|)"],
+    stringsAsFactors = FALSE
+  )
+  
+  z_or_list[[pwy_col]] <- res_df
+}
+
+# Combine all 10 pathways into a single table
+z_or_df <- do.call(rbind, z_or_list)
+rownames(z_or_df) <- NULL
+
+# Apply Benjamini-Hochberg FDR correction across all 10 tests
+z_or_df$Q_Value <- p.adjust(z_or_df$P_Value, method = "BH")
+
+# Print the final standardized table
+print("--- Standardized Odds Ratios (Per 1-SD Increase in Pathway Abundance) ---")
+print(z_or_df, row.names = FALSE)
 
 ##################################################################################
-## Rigorous Multivariable Logistic Modeling & Interaction Q-Values
+###Multivariable Logistic Modeling with intervetnion code
 ##################################################################################
 
 # Establish the clean binary clinical groups 
